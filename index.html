@@ -8,6 +8,7 @@
     :root {
       --primary: #0284C7;
       --primary-dark: #0369A1;
+      --primary-deep: #075985;
       --bg: #EEF6FC;
       --surface: #FFFFFF;
       --text: #0F172A;
@@ -58,7 +59,7 @@
       position: fixed;
       inset: 0;
       z-index: 30;
-      background: linear-gradient(180deg, #0369A1 0%, #0284C7 55%, #075985 100%);
+      background: linear-gradient(180deg, var(--primary-dark) 0%, var(--primary) 55%, var(--primary-deep) 100%);
       color: #FFFFFF;
       display: flex;
       flex-direction: column;
@@ -261,10 +262,11 @@
     const SPLASH_CONFIG = {
       imageUrl: './splash_sibiha.png',
       loadingText: 'Memuat aplikasi SIBIHA...',
-      minDisplayMs: 450
+      minDisplayMs: 450,
+      timeoutMs: 22000
     };
 
-    const APPS_SCRIPT_EXEC_URL = 'https://script.google.com/macros/s/AKfycbzC8TaV8vzo-qOXWRT4EP8cSQTShGnqa_J5H8yd8GVQiKGNW8Dq0IVBU9bON6GmYz-TwA/exec';
+    const APPS_SCRIPT_EXEC_URL = 'https://script.google.com/macros/s/AKfycbx-8gGJ_dIwbMc6s-OdAVtBshhen91LMHqJ2E7XfSZc8mLoHCZVLAFwEfty2uORpkX8zQ/exec';
 
     const iframeEl = document.getElementById('appsScriptFrame');
     const overlayEl = document.getElementById('loadingOverlay');
@@ -278,7 +280,19 @@
     let hideDelayTimerId = null;
     let splashShownAt = 0;
     let toastTimeoutId = null;
+    let hasLoadedOnce = false;
     const pendingChunkDownloads = {};
+
+    function clearSplashTimers_() {
+      if (loadTimeoutId) {
+        clearTimeout(loadTimeoutId);
+        loadTimeoutId = null;
+      }
+      if (hideDelayTimerId) {
+        clearTimeout(hideDelayTimerId);
+        hideDelayTimerId = null;
+      }
+    }
 
     if (splashImgEl) {
       splashImgEl.addEventListener('load', () => {
@@ -305,8 +319,8 @@
     }
 
     function showWrapperToast(msg) {
-      if (!toastEl) return;
-      toastEl.textContent = msg;
+      if (!toastEl || !msg) return;
+      toastEl.textContent = String(msg);
       toastEl.classList.add('show');
       if (toastTimeoutId) clearTimeout(toastTimeoutId);
       toastTimeoutId = setTimeout(() => {
@@ -319,6 +333,10 @@
         clearTimeout(loadTimeoutId);
         loadTimeoutId = null;
       }
+      if (!overlayEl || overlayEl.classList.contains('hidden')) {
+        return;
+      }
+
       if (hideDelayTimerId) {
         clearTimeout(hideDelayTimerId);
         hideDelayTimerId = null;
@@ -328,6 +346,7 @@
       const remaining = Math.max(0, (Number(SPLASH_CONFIG.minDisplayMs) || 0) - elapsed);
 
       hideDelayTimerId = setTimeout(() => {
+        hideDelayTimerId = null;
         if (overlayEl) {
           overlayEl.classList.add('hidden');
         }
@@ -335,10 +354,7 @@
     }
 
     function showLoadingError(message) {
-      if (loadTimeoutId) {
-        clearTimeout(loadTimeoutId);
-        loadTimeoutId = null;
-      }
+      clearSplashTimers_();
       if (!overlayEl) return;
       overlayEl.classList.remove('hidden');
       if (spinnerEl) spinnerEl.style.display = 'none';
@@ -350,15 +366,18 @@
       }
     }
 
-    function buildTargetUrl() {
+    function buildTargetUrl(forceFresh) {
       const url = new URL(APPS_SCRIPT_EXEC_URL);
       url.searchParams.set('_wv', 'android');
-      url.searchParams.set('_ts', String(Date.now()));
+      if (forceFresh) {
+        url.searchParams.set('_ts', String(Date.now()));
+      }
       return url.toString();
     }
 
     function reloadIframe(forceFresh) {
       if (!iframeEl) return;
+      clearSplashTimers_();
       splashShownAt = Date.now();
       if (retryBtnEl) retryBtnEl.style.display = 'none';
       if (spinnerEl) spinnerEl.style.display = 'block';
@@ -367,15 +386,15 @@
       }
       if (overlayEl) overlayEl.classList.remove('hidden');
 
-      if (loadTimeoutId) clearTimeout(loadTimeoutId);
       loadTimeoutId = setTimeout(() => {
         showLoadingError('Waktu muat habis. Coba muat ulang atau periksa koneksi internet.');
-      }, 22000);
+      }, Number(SPLASH_CONFIG.timeoutMs) || 22000);
 
-      iframeEl.src = forceFresh ? buildTargetUrl() : APPS_SCRIPT_EXEC_URL;
+      iframeEl.src = buildTargetUrl(Boolean(forceFresh));
     }
 
     iframeEl.addEventListener('load', () => {
+      hasLoadedOnce = true;
       hideLoadingOverlay();
     });
 
@@ -394,44 +413,13 @@
         const candidates = [sc.HBIGAndroid, sc.AndroidBridge];
         for (let i = 0; i < candidates.length; i++) {
           const c = candidates[i];
-          if (c && (
-            typeof c.saveBase64File === 'function' ||
-            typeof c.downloadBase64File === 'function' ||
-            typeof c.openCamera === 'function' ||
-            typeof c.takeCameraPhoto === 'function'
-          )) {
+          if (c && (typeof c.saveBase64File === 'function' || typeof c.downloadBase64File === 'function')) {
             return c;
           }
         }
       }
       return null;
     }
-
-    function triggerNativeCameraFromWrapper() {
-      const bridge = getAndroidBridge();
-      if (!bridge) return false;
-      try {
-        if (typeof bridge.openCamera === 'function') {
-          bridge.openCamera();
-          return true;
-        }
-        if (typeof bridge.takeCameraPhoto === 'function') {
-          bridge.takeCameraPhoto();
-          return true;
-        }
-      } catch (_e) {}
-      return false;
-    }
-
-    window.receiveAndroidCameraPhoto = function (base64OrDataUrl) {
-      if (!iframeEl || !iframeEl.contentWindow) return;
-      try {
-        iframeEl.contentWindow.postMessage({
-          type: 'HBIG_CAMERA_RESULT',
-          dataUrl: String(base64OrDataUrl || '')
-        }, '*');
-      } catch (_e) {}
-    };
 
     function triggerBrowserBlobDownload(cleanBase64, fileName, mimeType) {
       const binaryStr = atob(cleanBase64);
@@ -515,15 +503,14 @@
       if (!data || typeof data !== 'object') return;
 
       if (data.type === 'HBIG_APP_READY') {
+        hasLoadedOnce = true;
         hideLoadingOverlay();
-      } else if (data.type === 'HBIG_OPEN_CAMERA') {
-        triggerNativeCameraFromWrapper();
       } else if (data.type === 'HBIG_DOWNLOAD_BASE64') {
         forwardFileDownloadToAndroid(data);
       } else if (data.type === 'HBIG_DOWNLOAD_CHUNK') {
-        const id = data.uploadId;
+        const id = String(data.uploadId || '');
         if (!id) return;
-        const total = Math.max(1, Number(data.total) || 1);
+        const total = Math.max(1, Math.min(200, Number(data.total) || 1));
         if (!pendingChunkDownloads[id]) {
           pendingChunkDownloads[id] = {
             createdAt: Date.now(),
@@ -536,7 +523,7 @@
         const bucket = pendingChunkDownloads[id];
         bucket.createdAt = Date.now();
         const idx = Number(data.index);
-        if (idx >= 0 && idx < bucket.parts.length) {
+        if (Number.isInteger(idx) && idx >= 0 && idx < bucket.parts.length) {
           bucket.parts[idx] = String(data.chunk || '');
         }
         if (bucket.parts.every(p => p !== null)) {
@@ -554,7 +541,7 @@
     });
 
     window.addEventListener('online', () => {
-      if (overlayEl && !overlayEl.classList.contains('hidden')) {
+      if (!hasLoadedOnce || (overlayEl && !overlayEl.classList.contains('hidden'))) {
         reloadIframe(true);
       }
     });

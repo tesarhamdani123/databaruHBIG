@@ -394,13 +394,44 @@
         const candidates = [sc.HBIGAndroid, sc.AndroidBridge];
         for (let i = 0; i < candidates.length; i++) {
           const c = candidates[i];
-          if (c && (typeof c.saveBase64File === 'function' || typeof c.downloadBase64File === 'function')) {
+          if (c && (
+            typeof c.saveBase64File === 'function' ||
+            typeof c.downloadBase64File === 'function' ||
+            typeof c.openCamera === 'function' ||
+            typeof c.takeCameraPhoto === 'function'
+          )) {
             return c;
           }
         }
       }
       return null;
     }
+
+    function triggerNativeCameraFromWrapper() {
+      const bridge = getAndroidBridge();
+      if (!bridge) return false;
+      try {
+        if (typeof bridge.openCamera === 'function') {
+          bridge.openCamera();
+          return true;
+        }
+        if (typeof bridge.takeCameraPhoto === 'function') {
+          bridge.takeCameraPhoto();
+          return true;
+        }
+      } catch (_e) {}
+      return false;
+    }
+
+    window.receiveAndroidCameraPhoto = function (base64OrDataUrl) {
+      if (!iframeEl || !iframeEl.contentWindow) return;
+      try {
+        iframeEl.contentWindow.postMessage({
+          type: 'HBIG_CAMERA_RESULT',
+          dataUrl: String(base64OrDataUrl || '')
+        }, '*');
+      } catch (_e) {}
+    };
 
     function triggerBrowserBlobDownload(cleanBase64, fileName, mimeType) {
       const binaryStr = atob(cleanBase64);
@@ -485,6 +516,8 @@
 
       if (data.type === 'HBIG_APP_READY') {
         hideLoadingOverlay();
+      } else if (data.type === 'HBIG_OPEN_CAMERA') {
+        triggerNativeCameraFromWrapper();
       } else if (data.type === 'HBIG_DOWNLOAD_BASE64') {
         forwardFileDownloadToAndroid(data);
       } else if (data.type === 'HBIG_DOWNLOAD_CHUNK') {
